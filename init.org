@@ -6,6 +6,21 @@
 ;;; -*- lexical-binding: t; -*-
 #+end_src
 
+#+begin_src emacs-lisp
+(when (eq system-type 'darwin)
+  (setenv "PATH" (concat "/opt/homebrew/bin:" (getenv "PATH")))
+  (add-to-list 'exec-path "/opt/homebrew/bin")
+  (setenv "MACOSX_DEPLOYMENT_TARGET" "15.0")
+  (setq native-comp-driver-options '("-mmacosx-version-min=15.0" "-Wl,-w"))
+  (let ((sdk-path (string-trim (shell-command-to-string "xcrun --show-sdk-path"))))
+    (setenv "LIBRARY_PATH"
+            (string-join
+             (delq nil (list (getenv "LIBRARY_PATH")
+                             "/opt/homebrew/lib/gcc/current"
+                             (concat sdk-path "/usr/lib")))
+             ":"))))
+#+end_src
+
 * Character Encoding Scheme
 
 The default character coding scheme for documents written in Emacs is UTF-8. Code ensures that all typing and reading of files is done with UTF-8.
@@ -438,9 +453,8 @@ Provides a minor mode that clearly shows the indentation levels in your code and
 #+name: use-package-highlight-indentation
 #+begin_src emacs-lisp
   (use-package highlight-indent-guides
-    :config
-    (add-hook 'python-mode-hook 'highlight-indent-guides-mode)
-    (add-hook 'yaml-mode-hook 'highlight-indent-guides-mode)
+    :hook ((python-base-mode yaml-mode) . highlight-indent-guides-mode)
+    :custom
     (setq highlight-indent-guides-method 'character))
 #+end_src
 
@@ -1026,32 +1040,39 @@ The =eshell-git-prompt= package displays the git info (i.e., current branch) nex
 Manages language servers. Also add =lsp-ui= for a better UI when interacting with language servers.
 
 #+begin_src emacs-lisp
-  (use-package lsp-mode
-    
-    :hook ((python-mode . lsp)
+
+  (defun ska/python-lsp-setup ()
+    "Start LSP and run Ruff import sorting + formatting before save."
+    ;; wait til buffer is in view before starting server
+    (lsp-deferred)
+    (add-hook 'before-save-hook #'lsp-organize-imports nil t)
+    (add-hook 'before-save-hook #'lsp-format-buffer nil t))
+
+  (use-package lsp-mode    
+    :hook ((python-base-mode . ska/python-lsp-setup)
            (lsp-mode . lsp-ui-mode))
-    :commands lsp
+    :commands (lsp lsp-deferred)
     :custom
     (lsp-auto-guess-root t)
     (lsp-enable-symbol-highlighting t)
     (lsp-pylsp-plugins-pylint-enabled nil)
     (lsp-pyright-typechecking-mode "basic")  ;; or "strict"
-  )
+    ;; Use Ruff's native Rust server instead of legacy ruff-lsp
+    (lsp-ruff-server-command '("ruff" "server"))
+    ;; Prevent Pyright from competing with Ruff for formatting
+    (lsp-pyright-disable-organize-imports t))
 
   (use-package lsp-ui
-    
     :commands lsp-ui-mode
     :custom
     (lsp-ui-doc-show-with-cursor t)
     (lsp-ui-sideline-show-diagnostics t)
     (lsp-ui-sideline-show-code-actions t))
 
-
-  ; add pyright Python lsp support (used above in lsp-mode config)
+  ;; add pyright Python lsp support (used above in lsp-mode config)
   (use-package lsp-pyright
-    
     :after lsp-mode
-    :hook (python-mode . (lambda () (require 'lsp-pyright))))
+    :hook (python-base-mode . (lambda () (require 'lsp-pyright))))
 #+end_src
 
 For the *Python language server* we use =pyright= (made by Microsoft). This makes the Python coding experience almost exactly like VSCode. For this to work, you need to have Node JS (and =npm=) installed on your device and then install =pyright= by running,
@@ -1079,17 +1100,6 @@ Note: some of these changes affect Emacs globally (not just specific to LSP mode
 #+end_src
 
 *** Python Related
-**** Black
-
-Linter for Python. Setting it up to format code in buffer on save. Must have black installed separately (i.e., =conda install black=). This package is a wrapper around the original package for use within Emacs.
-
-#+begin_src emacs-lisp
-    (use-package python-black
-      :demand t
-      :after python
-      :hook
-      (python-mode . python-black-on-save-mode-enable-dwim))
-#+end_src
 
 **** Conda
 
@@ -1098,24 +1108,18 @@ Package to help manage Conda virtual environments in Python.
 #+name: use-package-conda
 #+begin_src emacs-lisp
   (use-package conda
+    :custom
+    ;; these paths may be system dependent
+    (conda-anaconda-home (expand-file-name "~/miniconda3"))
+    (conda-env-home-directory (expand-file-name "~/miniconda3"))
     :config
     (conda-env-initialize-eshell)
-    (conda-env-autoactivate-mode nil))
+    (conda-env-autoactivate-mode -1))
 
   ;; also change the default python command (pythonic is used under the hood by conda)
   (setq pythonic-interpreter "python")
 #+end_src
 
-**** Pyimpsort
-
-Sorts import statements in Python files based on [[https://peps.python.org/pep-0008/#imports][PEP standard]].
-
-#+name: use-package-pyimpsort
-#+begin_src emacs-lisp
-  (use-package pyimpsort
-    :config (eval-after-load 'python
-              '(define-key python-mode-map "\C-c\C-u" #'pyimpsort-buffer)))
-#+end_src
 
 *** AUCTeX
 
@@ -1285,10 +1289,14 @@ Not sure how some of the code here works... but it works. I'll figure it out lat
 
 Changing default tab size to 2 spaces (or infer indent from existing file). Also changing the default Python command to ="python"= (instead of ="python3"=).
 
+Also remapping =python-mode= to use =python-ts-mode=, the new treesit mode added in Emacs 29. Allows for more efficient parsing of Python file syntax. The first time running this, you need to install the language grammar: =M-x treesit-install-language-grammar=.
+
 #+begin_src emacs-lisp
+  (add-to-list 'major-mode-remap-alist '(python-mode . python-ts-mode))
+
   (setq python-shell-interpreter "python")
 
-  (add-hook 'python-mode-hook
+  (add-hook 'python-base-mode-hook
             (lambda ()
               (setq python-indent-offset 2)
               (python-indent-guess-indent-offset)))

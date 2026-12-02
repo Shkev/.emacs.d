@@ -1,5 +1,18 @@
 ;;; -*- lexical-binding: t; -*-
 
+(when (eq system-type 'darwin)
+  (setenv "PATH" (concat "/opt/homebrew/bin:" (getenv "PATH")))
+  (add-to-list 'exec-path "/opt/homebrew/bin")
+  (setenv "MACOSX_DEPLOYMENT_TARGET" "15.0")
+  (setq native-comp-driver-options '("-mmacosx-version-min=15.0" "-Wl,-w"))
+  (let ((sdk-path (string-trim (shell-command-to-string "xcrun --show-sdk-path"))))
+    (setenv "LIBRARY_PATH"
+            (string-join
+             (delq nil (list (getenv "LIBRARY_PATH")
+                             "/opt/homebrew/lib/gcc/current"
+                             (concat sdk-path "/usr/lib")))
+             ":"))))
+
 ;; setting encoding system
 (prefer-coding-system       'utf-8)
 (set-default-coding-systems 'utf-8)
@@ -228,9 +241,8 @@
   :hook (prog-mode . rainbow-delimiters-mode))
 
 (use-package highlight-indent-guides
-  :config
-  (add-hook 'python-mode-hook 'highlight-indent-guides-mode)
-  (add-hook 'yaml-mode-hook 'highlight-indent-guides-mode)
+  :hook ((python-base-mode yaml-mode) . highlight-indent-guides-mode)
+  :custom
   (setq highlight-indent-guides-method 'character))
 
 (use-package hideshow
@@ -583,54 +595,54 @@
   :config
   (eshell-git-prompt-use-theme 'robbyrussell))
 
-(use-package lsp-mode
-  
-  :hook ((python-mode . lsp)
+(defun ska/python-lsp-setup ()
+  "Start LSP and run Ruff import sorting + formatting before save."
+  ;; wait til buffer is in view before starting server
+  (lsp-deferred)
+  (add-hook 'before-save-hook #'lsp-organize-imports nil t)
+  (add-hook 'before-save-hook #'lsp-format-buffer nil t))
+
+(use-package lsp-mode    
+  :hook ((python-base-mode . ska/python-lsp-setup)
          (lsp-mode . lsp-ui-mode))
-  :commands lsp
+  :commands (lsp lsp-deferred)
   :custom
   (lsp-auto-guess-root t)
   (lsp-enable-symbol-highlighting t)
   (lsp-pylsp-plugins-pylint-enabled nil)
   (lsp-pyright-typechecking-mode "basic")  ;; or "strict"
-)
+  ;; Use Ruff's native Rust server instead of legacy ruff-lsp
+  (lsp-ruff-server-command '("ruff" "server"))
+  ;; Prevent Pyright from competing with Ruff for formatting
+  (lsp-pyright-disable-organize-imports t))
 
 (use-package lsp-ui
-  
   :commands lsp-ui-mode
   :custom
   (lsp-ui-doc-show-with-cursor t)
   (lsp-ui-sideline-show-diagnostics t)
   (lsp-ui-sideline-show-code-actions t))
 
-
-; add pyright Python lsp support (used above in lsp-mode config)
+;; add pyright Python lsp support (used above in lsp-mode config)
 (use-package lsp-pyright
-  
   :after lsp-mode
-  :hook (python-mode . (lambda () (require 'lsp-pyright))))
+  :hook (python-base-mode . (lambda () (require 'lsp-pyright))))
 
 (setq gc-cons-threshold 1600000)
 (setq read-process-output-max (* 1024 1024)) ;; 1mb
 (setq lsp-log-io nil)
 
-(use-package python-black
-  :demand t
-  :after python
-  :hook
-  (python-mode . python-black-on-save-mode-enable-dwim))
-
 (use-package conda
+  :custom
+  ;; these paths may be system dependent
+  (conda-anaconda-home (expand-file-name "~/miniconda3"))
+  (conda-env-home-directory (expand-file-name "~/miniconda3"))
   :config
   (conda-env-initialize-eshell)
-  (conda-env-autoactivate-mode nil))
+  (conda-env-autoactivate-mode -1))
 
 ;; also change the default python command (pythonic is used under the hood by conda)
 (setq pythonic-interpreter "python")
-
-(use-package pyimpsort
-  :config (eval-after-load 'python
-            '(define-key python-mode-map "\C-c\C-u" #'pyimpsort-buffer)))
 
 (use-package tex
   :ensure auctex
@@ -725,9 +737,11 @@ if the current buffer contains a file"
                             (setq c-basic-offset 4
 				  tab-width 4)))
 
+(add-to-list 'major-mode-remap-alist '(python-mode . python-ts-mode))
+
 (setq python-shell-interpreter "python")
 
-(add-hook 'python-mode-hook
+(add-hook 'python-base-mode-hook
           (lambda ()
             (setq python-indent-offset 2)
             (python-indent-guess-indent-offset)))
