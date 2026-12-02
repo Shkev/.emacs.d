@@ -82,6 +82,9 @@
 ;; auto update buffers when files updated on drive
 (global-auto-revert-mode 1)
 
+;; Delete/overwrite highlighted region when typing or pressing Backspace/Delete
+(delete-selection-mode 1)
+
 ;; show recent files (M-x recentf-open-files)
 (recentf-mode 1)
 

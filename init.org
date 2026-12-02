@@ -161,6 +161,11 @@ We also automatically update buffers as they are being updated. No need to reloa
   (global-auto-revert-mode 1)
 #+end_src
 
+#+begin_src emacs-lisp
+;; Delete/overwrite highlighted region when typing or pressing Backspace/Delete
+(delete-selection-mode 1)
+#+end_src
+
 * History
 
 Emacs can store recently visited files and a history of commands typed in minibuffer. We configure Emacs to save these histories.
